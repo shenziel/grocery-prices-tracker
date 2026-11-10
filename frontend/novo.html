@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Novo Gasto</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/menu.js" defer></script>
+<style>
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: .8rem; font-weight: 600; color: var(--muted); }
+  .field input, .field select { width: 100%; padding: 9px 11px; font-size: .98rem; border: 1px solid var(--border);
+         border-radius: 8px; background: var(--card); color: var(--text); }
+  .field input[readonly] { background: transparent; border-style: dashed; color: var(--muted); }
+  .field .hint { font-size: .72rem; color: var(--muted); }
+  .wide { grid-column: span 2; }
+  @media (max-width: 480px) { .wide { grid-column: auto; } }
+  fieldset { border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin: 0 0 16px; background: var(--card); }
+  legend { padding: 0 6px; font-weight: 600; font-size: .9rem; }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .msg { font-size: .92rem; }
+  .msg.ok { color: var(--accent); } .msg.err { color: #b91c1c; }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<main>
+  <app-menu></app-menu>
+  <h1>Novo gasto</h1>
+  <p class="sub" id="status">A carregar…</p>
+
+  <form id="f" autocomplete="off">
+    <fieldset>
+      <legend>Talão</legend>
+      <div class="grid">
+        <div class="field"><label for="data">Data</label><input type="date" id="data" required></div>
+        <div class="field"><label for="mes">Mês</label><input id="mes" readonly tabindex="-1"><span class="hint">fórmula: 1º dia do mês</span></div>
+        <div class="field"><label for="comerciante">Comerciante</label><input id="comerciante" list="l-comerciantes" required></div>
+        <div class="field"><label for="talao"># talão</label><input type="number" id="talao" step="1" min="0"></div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Produto</legend>
+      <div class="grid">
+        <div class="field"><label for="categoria">Categoria</label><select id="categoria" required></select></div>
+        <div class="field wide"><label for="item_sueco">Item Sueco</label><input id="item_sueco" list="l-sueco"><span class="hint">itens conhecidos preenchem Item, Unidade e Categoria</span></div>
+        <div class="field wide"><label for="item">Item</label><input id="item" list="l-itens" required></div>
+        <div class="field"><label for="quantidade">Quantidade</label><input type="number" id="quantidade" step="any" min="0" required></div>
+        <div class="field"><label for="unidade">Unidade</label><input id="unidade" list="l-unidades" required></div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Valores</legend>
+      <div class="grid">
+        <div class="field"><label for="sek">SEK</label><input type="number" id="sek" step="any" required></div>
+        <div class="field"><label for="sek_unit">SEK Unit</label><input id="sek_unit" readonly tabindex="-1"><span class="hint">fórmula: SEK / Quantidade</span></div>
+        <div class="field"><label for="fx">FX</label><input type="number" id="fx" step="any" min="0" required><span class="hint">EUR por 1 SEK</span></div>
+        <div class="field"><label for="eur">EUR</label><input id="eur" readonly tabindex="-1"><span class="hint">fórmula: SEK × FX</span></div>
+        <div class="field"><label for="eur_unit">EUR Unit</label><input id="eur_unit" readonly tabindex="-1"><span class="hint">fórmula: EUR / Quantidade</span></div>
+      </div>
+    </fieldset>
+
+    <div class="actions">
+      <button id="submit">Adicionar linha</button>
+      <button type="button" class="secondary" id="clear">Limpar produto</button>
+      <span class="msg" id="msg" role="status"></span>
+    </div>
+  </form>
+
+  <h2>Últimas linhas no ficheiro</h2>
+  <div id="recent"></div>
+
+  <datalist id="l-comerciantes"></datalist><datalist id="l-sueco"></datalist>
+  <datalist id="l-itens"></datalist><datalist id="l-unidades"></datalist>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const num = (n, d = 2) => n == null || !isFinite(n) ? "" : Number(n).toLocaleString("pt-PT", { minimumFractionDigits: d, maximumFractionDigits: d });
+const opts = (el, list) => el.innerHTML = list.map(v => `<option value="${esc(v)}">`).join("");
+let meta = null;
+
+async function api(path, init) {
+  const r = await fetch(path, init);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = body.detail;
+    throw new Error(Array.isArray(d) ? d.map(e => `${e.loc?.slice(-1)[0]}: ${e.msg}`).join("; ") : d || r.statusText);
+  }
+  return body;
+}
+
+function recalc() {
+  const d = $("#data").value;
+  $("#mes").value = d ? d.slice(0, 8) + "01" : "";
+  const q = parseFloat($("#quantidade").value), sek = parseFloat($("#sek").value), fx = parseFloat($("#fx").value);
+  const eur = sek * fx;
+  $("#sek_unit").value = q > 0 && isFinite(sek) ? num(sek / q) + " SEK" : "";
+  $("#eur").value = isFinite(eur) ? num(eur) + " EUR" : "";
+  $("#eur_unit").value = q > 0 && isFinite(eur) ? num(eur / q) + " EUR" : "";
+}
+
+function fillFromSueco() {
+  const k = meta?.itens_sueco?.[$("#item_sueco").value.trim()];
+  if (!k) return;
+  if (!$("#item").value) $("#item").value = k.item;
+  if (!$("#unidade").value) $("#unidade").value = k.unidade;
+  if (k.categoria) $("#categoria").value = k.categoria;
+}
+
+async function loadRecent() {
+  const rows = await api("/api/gastos/recent?limit=8");
+  $("#recent").innerHTML = `<div class="table-wrap"><table><thead><tr>
+    <th>Data</th><th>Comerciante</th><th class="num"># talão</th><th>Categoria</th><th>Item Sueco</th><th>Item</th>
+    <th class="num">Qtd.</th><th>Un.</th><th class="num">SEK</th><th class="num">SEK Unit</th><th class="num">EUR</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${esc(r["Data"])}</td><td>${esc(r["Comerciante"])}</td><td class="num">${esc(r["# talão"])}</td>
+      <td>${esc(r["Categoria"])}</td><td>${esc(r["Item Sueco"])}</td><td>${esc(r["Item"])}</td>
+      <td class="num">${esc(r["Quantidade"])}</td><td>${esc(r["Unidade"])}</td><td class="num">${num(r["SEK"])}</td>
+      <td class="num">${num(r["SEK Unit"])}</td><td class="num">${num(r["EUR"])}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+async function loadMeta() {
+  meta = await api("/api/gastos/meta");
+  $("#categoria").innerHTML = meta.categorias.map(c => `<option>${esc(c)}</option>`).join("");
+  opts($("#l-comerciantes"), meta.comerciantes);
+  opts($("#l-sueco"), Object.keys(meta.itens_sueco).sort((a, b) => a.localeCompare(b)));
+  opts($("#l-itens"), meta.itens);
+  opts($("#l-unidades"), meta.unidades);
+}
+
+function clearProduct() {
+  for (const id of ["item_sueco", "item", "quantidade", "unidade", "sek"]) $("#" + id).value = "";
+  recalc(); $("#item_sueco").focus();
+}
+
+$("#f").addEventListener("input", recalc);
+$("#item_sueco").addEventListener("change", () => { fillFromSueco(); recalc(); });
+$("#clear").addEventListener("click", clearProduct);
+
+$("#f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("#submit"), msg = $("#msg");
+  btn.disabled = true; msg.className = "msg"; msg.textContent = "A gravar…";
+  const talao = $("#talao").value;
+  const payload = {
+    data: $("#data").value, comerciante: $("#comerciante").value, talao: talao === "" ? null : parseInt(talao, 10),
+    categoria: $("#categoria").value, item_sueco: $("#item_sueco").value, item: $("#item").value,
+    quantidade: parseFloat($("#quantidade").value), unidade: $("#unidade").value,
+    sek: parseFloat($("#sek").value), fx: parseFloat($("#fx").value),
+  };
+  try {
+    const r = await api("/api/gastos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    msg.className = "msg ok";
+    msg.textContent = `Linha ${r.row} adicionada: ${payload.item} — ${num(r.sek_unit)} SEK/${payload.unidade}`;
+    clearProduct();            // keep Data / Comerciante / talão / Categoria / FX for the next item on the same receipt
+    await Promise.all([loadRecent(), loadMeta()]);
+  } catch (err) {
+    msg.className = "msg err"; msg.textContent = "Erro: " + err.message;
+  } finally { btn.disabled = false; }
+});
+
+(async () => {
+  try {
+    await loadMeta();
+    const d = meta.defaults || {};
+    const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    $("#data").value = now.toISOString().slice(0, 10);   // local date, not UTC
+    $("#comerciante").value = d.comerciante || "";
+    $("#talao").value = d.talao != null ? d.talao + 1 : "";
+    if (d.categoria) $("#categoria").value = d.categoria;
+    $("#fx").value = d.fx ?? "";
+    recalc();
+    const h = await api("/api/health");
+    $("#status").textContent = `${h.gastos_rows} linhas em Gastos · ficheiro: ${h.file.split("/").pop()} · atualizado ${h.file_modified.replace("T", " ")}`;
+    await loadRecent();
+  } catch (e) {
+    $("#status").textContent = "Backend indisponível: " + e.message;
+  }
+})();
+</script>
+</body>
+</html>

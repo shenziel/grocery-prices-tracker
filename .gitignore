@@ -218,3 +218,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+output/
+venv/
+__pycache__/
+.env
+backups/
+*.xlsx
+receipts/

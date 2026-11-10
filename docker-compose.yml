@@ -1,0 +1,38 @@
+services:
+  backend:
+    build: .
+    user: "${UID:-1000}:${GID:-1000}"   # files written to ./data stay owned by you
+    environment:
+      EXCEL_PATH: /data/input/${EXCEL_FILE}
+      TZ: ${TZ:-Europe/Stockholm}
+      SEARCH_SOURCE: ${SEARCH_SOURCE:-gastos}
+      SAVE_RECEIPTS: ${SAVE_RECEIPTS:-0}
+    volumes:
+      - ${EXCEL_DIR}:/data/input        # read-write: the creation page appends rows here
+    restart: unless-stopped
+
+  frontend:
+    image: nginx:1.27-alpine
+    ports:
+      - "${UI_PORT:-8080}:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # One-shot exporter: docker compose run --rm extractor [--product leite] [--all]
+  extractor:
+    build: .
+    profiles: ["tools"]
+    user: "${UID:-1000}:${GID:-1000}"
+    entrypoint: ["python", "-m", "app.extract"]
+    environment:
+      EXCEL_PATH: /data/input/${EXCEL_FILE}
+      TZ: ${TZ:-Europe/Stockholm}
+      OUTPUT_DIR: /data/output
+      SEARCH_SOURCE: ${SEARCH_SOURCE:-gastos}
+    volumes:
+      - ${EXCEL_DIR}:/data/input:ro
+      - ./output:/data/output

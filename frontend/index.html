@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparativo Supermercado</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/menu.js" defer></script>
+</head>
+<body>
+<main>
+  <app-menu></app-menu>
+  <h1>Comparativo Supermercado</h1>
+  <p class="sub" id="status">A carregar…</p>
+
+  <form id="f">
+    <input id="q" list="products" placeholder="Produto (ex: leite, açucar, frango)" autocomplete="off" required>
+    <datalist id="products"></datalist>
+    <button>Procurar</button>
+  </form>
+
+  <div id="out"></div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmt = n => n == null ? "" : Number(n).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function api(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+
+function table(rows, highlight) {
+  if (!rows.length) return '<p class="empty">Sem resultados.</p>';
+  return `<div class="table-wrap"><table>
+    <thead><tr><th>Item</th><th>Comerciante</th><th>Data</th><th class="num"># talão</th>
+      <th class="num">Quantidade</th><th>Unidade</th><th class="num">SEK / Un.</th></tr></thead>
+    <tbody>${rows.map(r => `<tr class="${highlight && highlight(r) ? "min" : ""}">
+      <td>${esc(r.item)}</td><td>${esc(r.comerciante)}</td><td>${esc(r.data)}</td>
+      <td class="num">${esc(r.talao)}</td><td class="num">${esc(r.quantidade)}</td>
+      <td>${esc(r.unidade)}</td><td class="num">${fmt(r.preco_sek_un)}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+async function run(q) {
+  const out = $("#out");
+  out.innerHTML = '<p class="empty">A procurar…</p>';
+  try {
+    const d = await api("/api/lowest?product=" + encodeURIComponent(q));
+    if (!d.history.length) { out.innerHTML = `<p class="empty">Nenhum produto encontrado para “${esc(q)}”.</p>`; return; }
+    const b = d.best[0];
+    const mins = new Set(d.lowest_per_item.map(r => `${r.item}|${r.unidade}|${r.preco_sek_un}|${r.data}`));
+    out.innerHTML = (b ? `<div class="best">
+        <div class="label">Preço mais baixo</div>
+        <div class="price">${fmt(b.preco_sek_un)} SEK / ${esc(b.unidade)}</div>
+        <div><strong>${esc(b.item)}</strong> em <strong>${esc(b.comerciante)}</strong></div>
+        <div class="meta">${esc(b.data)} · talão #${esc(b.talao)}</div>
+      </div>` : "")
+      + (d.lowest_per_item.length > 1 ? `<h2>Mais barato por produto / unidade</h2>${table(d.lowest_per_item)}` : "")
+      + `<h2>Histórico de compras (${d.history.length})</h2>`
+      + table(d.history, r => mins.has(`${r.item}|${r.unidade}|${r.preco_sek_un}|${r.data}`));
+  } catch (e) {
+    out.innerHTML = `<p class="error">Erro: ${esc(e.message)}</p>`;
+  }
+}
+
+$("#f").addEventListener("submit", e => { e.preventDefault(); run($("#q").value.trim()); });
+
+(async () => {
+  try {
+    const [h, products] = await Promise.all([api("/api/health"), api("/api/products")]);
+    $("#status").textContent = `${h.rows} compras · ${products.length} produtos · ficheiro atualizado em ${h.file_modified.replace("T", " ")}`;
+    $("#products").innerHTML = products.map(p => `<option value="${esc(p)}">`).join("");
+  } catch (e) {
+    $("#status").textContent = "Backend indisponível: " + e.message;
+  }
+})();
+</script>
+</body>
+</html>

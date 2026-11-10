@@ -1,0 +1,8 @@
+output
+venv
+__pycache__
+.env
+backups
+*.xlsx
+receipts
+tests

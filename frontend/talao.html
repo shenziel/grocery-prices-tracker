@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talão por foto</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/menu.js" defer></script>
+<style>
+  .card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin: 0 0 16px; background: var(--card); }
+  .capture { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .capture.drag { outline: 2px dashed var(--accent); outline-offset: 4px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px; font-size: 1rem; border-radius: 8px;
+         background: var(--accent); color: #fff; cursor: pointer; border: 0; }
+  @media (prefers-color-scheme: dark) { .btn { color: #0b1f1c; } }
+  .btn.secondary, button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  .capture input[type=file] { display: none; }
+  .hint { font-size: .8rem; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: .8rem; font-weight: 600; color: var(--muted); }
+  .field input { width: 100%; flex: none; padding: 9px 11px; }
+  #lines input, #lines select { width: 100%; flex: none; padding: 6px 8px; font-size: .92rem; border: 1px solid var(--border);
+         border-radius: 6px; background: var(--card); color: var(--text); min-width: 0; }
+  #lines td { padding: 6px 6px; vertical-align: top; }
+  #lines .w-sueco { min-width: 150px; } #lines .w-item { min-width: 150px; } #lines .w-num { width: 84px; }
+  #lines .w-un { width: 70px; } #lines .w-cat { min-width: 120px; }
+  #lines tr.off td:not(.keep) { opacity: .45; }
+  #lines tr.bad input.invalid { border-color: #b91c1c; }
+  .badge { display: inline-block; font-size: .7rem; padding: 1px 6px; border-radius: 999px; margin: 3px 4px 0 0;
+           background: var(--accent-soft); color: var(--muted); white-space: nowrap; }
+  .badge.warn { background: #fef3c7; color: #92400e; }
+  @media (prefers-color-scheme: dark) { .badge.warn { background: #3b2f0b; color: #fcd34d; } }
+  .preview { font-size: .8rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .del { background: transparent; color: var(--muted); padding: 4px 8px; font-size: 1.1rem; }
+  .totals { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 12px 0; font-variant-numeric: tabular-nums; }
+  .totals .warn { color: #b45309; font-weight: 600; } .totals .ok { color: var(--accent); font-weight: 600; }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .msg { font-size: .92rem; } .msg.ok { color: var(--accent); } .msg.err { color: #b91c1c; }
+  details { margin-top: 16px; } summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+  details img { max-width: 100%; max-height: 520px; border-radius: 8px; border: 1px solid var(--border); margin-top: 8px; }
+  pre { white-space: pre-wrap; font-size: .8rem; background: var(--bg); padding: 10px; border-radius: 8px; max-height: 360px; overflow: auto; }
+  .hidden { display: none !important; }
+
+  /* Phone: each line becomes a card */
+  @media (max-width: 640px) {
+    #lines thead { display: none; }
+    #lines, #lines tbody, #lines tr, #lines td { display: block; width: 100%; }
+    #lines tr { border-bottom: 1px solid var(--border); padding: 10px 6px; display: grid;
+                grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+    #lines td { border: 0; padding: 0; }
+    #lines td[data-l]::before { content: attr(data-l); display: block; font-size: .7rem; color: var(--muted); font-weight: 600; }
+    #lines td.span2 { grid-column: span 2; }
+    #lines .w-num, #lines .w-un { width: auto; }
+    .table-wrap { overflow-x: visible; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <app-menu></app-menu>
+  <h1>Talão por foto</h1>
+  <p class="sub" id="status">A carregar…</p>
+
+  <div class="card">
+    <div class="capture" id="drop">
+      <label class="btn">📷 Tirar foto<input type="file" id="cam" accept="image/*" capture="environment"></label>
+      <label class="btn secondary">Escolher imagem<input type="file" id="pick" accept="image/*,.heic,.heif"></label>
+      <span class="hint">ou arraste a imagem para aqui · talão plano, bem iluminado, a ocupar a foto toda</span>
+    </div>
+    <p class="msg" id="scanmsg" role="status"></p>
+  </div>
+
+  <div id="review" class="hidden">
+    <div class="card">
+      <div class="grid">
+        <div class="field"><label for="data">Data</label><input type="date" id="data" required></div>
+        <div class="field"><label for="comerciante">Comerciante</label><input id="comerciante" list="l-comerciantes" required></div>
+        <div class="field"><label for="talao"># talão</label><input type="number" id="talao" step="1" min="0"></div>
+        <div class="field"><label for="fx">FX (EUR por 1 SEK)</label><input type="number" id="fx" step="any" min="0" required></div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table id="lines">
+        <thead><tr>
+          <th title="Incluir">✓</th><th>Item Sueco</th><th>Item</th><th>Categoria</th>
+          <th class="num">Qtd.</th><th>Un.</th><th class="num">SEK</th><th class="num">SEK Unit</th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="totals" id="totals"></div>
+    <div class="actions">
+      <button type="button" class="secondary" id="add">+ Linha</button>
+      <button type="button" id="save">Gravar</button>
+      <span class="msg" id="msg" role="status"></span>
+    </div>
+
+    <details id="ocrbox">
+      <summary>Foto e texto lido (OCR)</summary>
+      <img id="photo" alt="Foto do talão">
+      <div id="unparsed"></div>
+      <pre id="raw"></pre>
+    </details>
+  </div>
+
+  <div id="done" class="hidden">
+    <h2>Linhas gravadas</h2>
+    <div id="recent"></div>
+  </div>
+
+  <datalist id="l-comerciantes"></datalist><datalist id="l-sueco"></datalist>
+  <datalist id="l-itens"></datalist><datalist id="l-unidades"></datalist>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const num = (n, d = 2) => n == null || !isFinite(n) ? "" : Number(n).toLocaleString("pt-PT", { minimumFractionDigits: d, maximumFractionDigits: d });
+const opts = (el, list) => el.innerHTML = list.map(v => `<option value="${esc(v)}">`).join("");
+const perUnit = u => ["un", "m"].includes(String(u || "").toLowerCase().replace(/\.$/, ""));
+let meta = null, rows = [], receiptTotal = null;
+
+async function api(path, init) {
+  const r = await fetch(path, init);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = body.detail;
+    throw new Error(Array.isArray(d) ? d.map(e => `${e.loc?.slice(-2).join(".")}: ${e.msg}`).join("; ") : d || r.statusText);
+  }
+  return body;
+}
+
+async function loadMeta() {
+  meta = await api("/api/gastos/meta");
+  opts($("#l-comerciantes"), meta.comerciantes);
+  opts($("#l-sueco"), Object.keys(meta.itens_sueco).sort((a, b) => a.localeCompare(b)));
+  opts($("#l-itens"), meta.itens);
+  opts($("#l-unidades"), meta.unidades);
+}
+
+/* ------------------------------------------------------------ photo -> draft */
+async function downscale(file, maxW = 2000) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const k = Math.min(1, maxW / bmp.width);
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(res => c.toBlob(res, "image/jpeg", 0.9));
+    return blob ? new File([blob], "talao.jpg", { type: "image/jpeg" }) : file;
+  } catch { return file; }   // e.g. HEIC on desktop browsers: the server converts it
+}
+
+async function scan(file) {
+  if (!file) return;
+  const msg = $("#scanmsg");
+  msg.className = "msg"; msg.textContent = "A ler o talão… (alguns segundos)";
+  $("#photo").src = URL.createObjectURL(file);
+  try {
+    const fd = new FormData();
+    fd.append("file", await downscale(file));
+    const d = await api("/api/receipt/scan", { method: "POST", body: fd });
+    showDraft(d);
+    const lowConf = d.ocr_confidence < 60;
+    msg.className = lowConf ? "msg err" : "msg ok";
+    msg.textContent = `${d.lines.length} linhas lidas · confiança do OCR ${d.ocr_confidence}%` +
+      (lowConf ? " — foto difícil de ler: confira tudo ou tire outra foto." : ". Confira antes de gravar.");
+  } catch (e) {
+    msg.className = "msg err"; msg.textContent = "Erro: " + e.message;
+  }
+}
+
+function showDraft(d) {
+  const def = meta.defaults || {};
+  const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+  $("#data").value = d.data || now.toISOString().slice(0, 10);
+  $("#comerciante").value = d.comerciante || def.comerciante || "";
+  $("#talao").value = def.talao != null ? def.talao + 1 : "";
+  $("#fx").value = def.fx ?? "";
+  receiptTotal = d.total;
+  rows = d.lines.map(l => ({ ...l }));
+  $("#raw").textContent = d.raw_text || "";
+  $("#unparsed").innerHTML = d.unparsed?.length
+    ? `<p class="hint">Linhas não reconhecidas (adicione à mão se forem produtos):</p><pre>${esc(d.unparsed.join("\n"))}</pre>` : "";
+  $("#review").classList.remove("hidden");
+  $("#done").classList.add("hidden");
+  render();
+}
+
+/* ------------------------------------------------------------ review table */
+function badges(r) {
+  const b = [];
+  if (r.match === "fuzzy") b.push(`<span class="badge warn" title="Lido: ${esc(r.ocr)}">≈ lido «${esc(r.ocr)}»</span>`);
+  if (r.match === "none") b.push(`<span class="badge warn">item novo</span>`);
+  for (const ds of r.descontos || []) b.push(`<span class="badge">desconto ${num(ds.sek)}</span>`);
+  if (r.flags?.includes("pant")) b.push(`<span class="badge">pant</span>`);
+  if (r.count > 1) b.push(`<span class="badge">${r.count} un.</span>`);
+  return b.join("");
+}
+
+function render() {
+  const cats = meta.categorias.map(c => `<option>${esc(c)}</option>`).join("");
+  $("#lines tbody").innerHTML = rows.map((r, i) => `
+    <tr data-i="${i}" class="${r.include ? "" : "off"}">
+      <td class="keep" data-l="Incluir"><input type="checkbox" data-k="include" ${r.include ? "checked" : ""} style="width:auto"></td>
+      <td class="w-sueco span2" data-l="Item Sueco"><input data-k="item_sueco" list="l-sueco" value="${esc(r.item_sueco)}">${badges(r)}</td>
+      <td class="w-item span2" data-l="Item"><input data-k="item" list="l-itens" value="${esc(r.item)}" required></td>
+      <td class="w-cat span2" data-l="Categoria"><select data-k="categoria">${cats}</select></td>
+      <td class="w-num" data-l="Quantidade"><input data-k="quantidade" type="number" step="any" min="0" value="${r.quantidade ?? ""}"></td>
+      <td class="w-un" data-l="Unidade"><input data-k="unidade" list="l-unidades" value="${esc(r.unidade)}"></td>
+      <td class="w-num" data-l="SEK"><input data-k="sek" type="number" step="any" value="${r.sek ?? ""}"></td>
+      <td class="num" data-l="SEK Unit"><span class="preview"></span></td>
+      <td class="keep"><button type="button" class="del" title="Apagar linha" aria-label="Apagar linha">✕</button></td>
+    </tr>`).join("");
+  $("#lines tbody").querySelectorAll("tr").forEach((tr, i) => {
+    tr.querySelector("select").value = rows[i].categoria || "Supermercado";
+    preview(tr, rows[i]);
+  });
+  totals();
+}
+
+function preview(tr, r) {
+  const q = parseFloat(r.quantidade), sek = parseFloat(r.sek), fx = parseFloat($("#fx").value);
+  const p = tr.querySelector(".preview");
+  p.textContent = q > 0 && isFinite(sek)
+    ? `${num(sek / q)} SEK/${r.unidade || "?"}` + (fx > 0 ? ` · ${num(sek * fx)} EUR` : "") : "";
+}
+
+function totals() {
+  const sel = rows.filter(r => r.include);
+  const sum = sel.reduce((s, r) => s + (parseFloat(r.sek) || 0), 0);
+  const all = rows.reduce((s, r) => s + (parseFloat(r.sek) || 0), 0);
+  let check = "";
+  if (receiptTotal != null) {
+    const diff = all - receiptTotal;
+    check = Math.abs(diff) < 0.05
+      ? `<span class="ok">✓ bate certo com o total do talão (${num(receiptTotal)} SEK)</span>`
+      : `<span class="warn">⚠ soma das linhas ${num(all)} ≠ total do talão ${num(receiptTotal)} (diferença ${num(diff)})</span>`;
+  } else check = `<span class="hint">total do talão não encontrado</span>`;
+  $("#totals").innerHTML = `<span><b>${sel.length}</b> linhas selecionadas · <b>${num(sum)}</b> SEK</span>${check}`;
+  $("#save").textContent = `Gravar ${sel.length} linha${sel.length === 1 ? "" : "s"}`;
+  $("#save").disabled = sel.length === 0;
+}
+
+// Same rule as match_lines() on the server: weighed -> receipt kg; per-unit -> count; else pack size × count
+function fillFromSueco(r) {
+  const k = meta?.itens_sueco?.[String(r.item_sueco).trim()];
+  if (!k) return false;
+  const n = r.count || 1;
+  r.item = k.item; r.categoria = k.categoria || r.categoria;
+  if (r.kg != null) { r.unidade = "Kg"; r.quantidade = r.kg; }
+  else {
+    r.unidade = k.unidade || r.unidade;
+    r.quantidade = perUnit(r.unidade) || !k.quantidade ? n : +(k.quantidade * n).toFixed(3);
+  }
+  r.match = "exact";
+  return true;
+}
+
+$("#lines").addEventListener("input", e => {
+  const tr = e.target.closest("tr"), k = e.target.dataset.k;
+  if (!tr || !k) return;
+  const r = rows[+tr.dataset.i];
+  r[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  if (k === "include") tr.classList.toggle("off", !r.include);
+  e.target.classList.remove("invalid");
+  preview(tr, r); totals();
+});
+$("#lines").addEventListener("change", e => {
+  if (e.target.dataset.k !== "item_sueco") return;
+  const r = rows[+e.target.closest("tr").dataset.i];
+  if (fillFromSueco(r)) render();
+});
+$("#lines").addEventListener("click", e => {
+  if (!e.target.classList.contains("del")) return;
+  rows.splice(+e.target.closest("tr").dataset.i, 1); render();
+});
+$("#add").addEventListener("click", () => {
+  rows.push({ item_sueco: "", item: "", categoria: "Supermercado", quantidade: 1, unidade: "Un.", sek: "",
+              count: 1, kg: null, match: "none", flags: [], descontos: [], include: true });
+  render();
+  $("#lines tbody tr:last-child input[data-k=item_sueco]").focus();
+});
+$("#fx").addEventListener("input", () => $("#lines tbody").querySelectorAll("tr").forEach((tr, i) => preview(tr, rows[i])));
+
+/* ------------------------------------------------------------ save */
+function validate() {
+  let ok = true;
+  $("#lines tbody").querySelectorAll("tr").forEach((tr, i) => {
+    const r = rows[i];
+    if (!r.include) return;
+    const bad = { item: !String(r.item).trim(), unidade: !String(r.unidade).trim(),
+                  quantidade: !(parseFloat(r.quantidade) > 0), sek: !isFinite(parseFloat(r.sek)) };
+    for (const [k, b] of Object.entries(bad)) tr.querySelector(`[data-k=${k}]`).classList.toggle("invalid", b);
+    if (Object.values(bad).some(Boolean)) { ok = false; tr.classList.add("bad"); } else tr.classList.remove("bad");
+  });
+  for (const id of ["data", "comerciante", "fx"]) if (!$("#" + id).reportValidity()) return false;
+  return ok;
+}
+
+$("#save").addEventListener("click", async () => {
+  const msg = $("#msg");
+  if (!validate()) { msg.className = "msg err"; msg.textContent = "Corrija os campos a vermelho."; return; }
+  const talao = $("#talao").value;
+  const head = { data: $("#data").value, comerciante: $("#comerciante").value,
+                 talao: talao === "" ? null : parseInt(talao, 10), fx: parseFloat($("#fx").value) };
+  const linhas = rows.filter(r => r.include).map(r => ({
+    ...head, categoria: r.categoria, item_sueco: r.item_sueco, item: r.item,
+    quantidade: parseFloat(r.quantidade), unidade: r.unidade, sek: parseFloat(r.sek),
+  }));
+  if (!confirm(`Gravar ${linhas.length} linhas no ficheiro Excel?\n(O ficheiro não pode estar aberto no Excel.)`)) return;
+  const btn = $("#save"); btn.disabled = true;
+  msg.className = "msg"; msg.textContent = "A gravar…";
+  try {
+    const r = await api("/api/gastos/batch", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ linhas }) });
+    msg.className = "msg ok";
+    msg.textContent = `${r.count} linhas gravadas (linhas ${r.rows[0]}–${r.rows.at(-1)}) · ${num(r.sek_total)} SEK`;
+    $("#scanmsg").textContent = "";
+    $("#review").classList.add("hidden");
+    await Promise.all([loadMeta(), showRecent(r.count)]);
+    $("#scanmsg").className = "msg ok"; $("#scanmsg").textContent = msg.textContent + ". Pode tirar a foto do próximo talão.";
+  } catch (e) {
+    msg.className = "msg err"; msg.textContent = "Erro: " + e.message;
+  } finally { btn.disabled = false; }
+});
+
+async function showRecent(n) {
+  const rs = await api(`/api/gastos/recent?limit=${Math.max(n, 1)}`);
+  $("#recent").innerHTML = `<div class="table-wrap"><table><thead><tr>
+    <th>Data</th><th>Comerciante</th><th class="num"># talão</th><th>Categoria</th><th>Item Sueco</th><th>Item</th>
+    <th class="num">Qtd.</th><th>Un.</th><th class="num">SEK</th><th class="num">SEK Unit</th></tr></thead><tbody>
+    ${rs.map(r => `<tr><td>${esc(r["Data"])}</td><td>${esc(r["Comerciante"])}</td><td class="num">${esc(r["# talão"])}</td>
+      <td>${esc(r["Categoria"])}</td><td>${esc(r["Item Sueco"])}</td><td>${esc(r["Item"])}</td>
+      <td class="num">${esc(r["Quantidade"])}</td><td>${esc(r["Unidade"])}</td><td class="num">${num(r["SEK"])}</td>
+      <td class="num">${num(r["SEK Unit"])}</td></tr>`).join("")}</tbody></table></div>`;
+  $("#done").classList.remove("hidden");
+}
+
+/* ------------------------------------------------------------ inputs */
+for (const id of ["#cam", "#pick"]) $(id).addEventListener("change", e => { scan(e.target.files[0]); e.target.value = ""; });
+const drop = $("#drop");
+["dragenter", "dragover"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("drag"); }));
+["dragleave", "drop"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("drag"); }));
+document.addEventListener("drop", e => scan(e.dataTransfer.files[0]));
+
+(async () => {
+  try {
+    await loadMeta();
+    const h = await api("/api/health");
+    $("#status").textContent = `${h.gastos_rows} linhas em Gastos · ficheiro: ${h.file.split("/").pop()}`;
+  } catch (e) {
+    $("#status").textContent = "Backend indisponível: " + e.message;
+  }
+})();
+</script>
+</body>
+</html>
