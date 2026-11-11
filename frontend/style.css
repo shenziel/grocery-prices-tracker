@@ -52,3 +52,14 @@ app-menu { display: block; min-height: 38px; margin-bottom: 20px; }
   .menu-links a[aria-current="page"] { background: var(--accent-soft); }
 }
 button:disabled { opacity: .6; cursor: wait; }
+
+/* ---- pending rows bar (pending.js) */
+pending-bar { display: block; margin: -8px 0 20px; }
+.pending-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 14px; border-radius: 10px;
+               background: var(--accent-soft); font-size: .9rem; }
+.pending-bar.empty { background: transparent; border: 1px dashed var(--border); color: var(--muted); }
+.pending-bar.err { background: transparent; border: 1px solid #b91c1c; color: #b91c1c; }
+.pb-btn { padding: 6px 12px; font-size: .88rem; border-radius: 6px; text-decoration: none; background: var(--accent);
+          color: #fff; border: 0; cursor: pointer; }
+.pb-btn.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+@media (prefers-color-scheme: dark) { .pb-btn { color: #0b1f1c; } .pb-btn.secondary { color: var(--text); } }

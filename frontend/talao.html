@@ -6,6 +6,7 @@
 <title>Talão por foto</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/menu.js" defer></script>
+<script src="/pending.js" defer></script>
 <style>
   .card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin: 0 0 16px; background: var(--card); }
   .capture { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -59,6 +60,7 @@
 <body>
 <main>
   <app-menu></app-menu>
+  <pending-bar></pending-bar>
   <h1>Talão por foto</h1>
   <p class="sub" id="status">A carregar…</p>
 
@@ -107,7 +109,7 @@
   </div>
 
   <div id="done" class="hidden">
-    <h2>Linhas gravadas</h2>
+    <h2>Linhas gravadas (por copiar para o OneDrive)</h2>
     <div id="recent"></div>
   </div>
 
@@ -311,17 +313,18 @@ $("#save").addEventListener("click", async () => {
     ...head, categoria: r.categoria, item_sueco: r.item_sueco, item: r.item,
     quantidade: parseFloat(r.quantidade), unidade: r.unidade, sek: parseFloat(r.sek),
   }));
-  if (!confirm(`Gravar ${linhas.length} linhas no ficheiro Excel?\n(O ficheiro não pode estar aberto no Excel.)`)) return;
+  if (!confirm(`Gravar ${linhas.length} linhas no ficheiro de linhas novas?`)) return;
   const btn = $("#save"); btn.disabled = true;
   msg.className = "msg"; msg.textContent = "A gravar…";
   try {
     const r = await api("/api/gastos/batch", { method: "POST", headers: { "Content-Type": "application/json" },
                                                 body: JSON.stringify({ linhas }) });
     msg.className = "msg ok";
-    msg.textContent = `${r.count} linhas gravadas (linhas ${r.rows[0]}–${r.rows.at(-1)}) · ${num(r.sek_total)} SEK`;
+    msg.textContent = `${r.count} linhas gravadas em ${r.file} · ${num(r.sek_total)} SEK`;
     $("#scanmsg").textContent = "";
     $("#review").classList.add("hidden");
     await Promise.all([loadMeta(), showRecent(r.count)]);
+    document.dispatchEvent(new Event("pendentes-changed"));
     $("#scanmsg").className = "msg ok"; $("#scanmsg").textContent = msg.textContent + ". Pode tirar a foto do próximo talão.";
   } catch (e) {
     msg.className = "msg err"; msg.textContent = "Erro: " + e.message;
@@ -329,7 +332,7 @@ $("#save").addEventListener("click", async () => {
 });
 
 async function showRecent(n) {
-  const rs = await api(`/api/gastos/recent?limit=${Math.max(n, 1)}`);
+  const rs = (await api(`/api/pendentes?limit=${Math.max(n, 1)}`)).rows;
   $("#recent").innerHTML = `<div class="table-wrap"><table><thead><tr>
     <th>Data</th><th>Comerciante</th><th class="num"># talão</th><th>Categoria</th><th>Item Sueco</th><th>Item</th>
     <th class="num">Qtd.</th><th>Un.</th><th class="num">SEK</th><th class="num">SEK Unit</th></tr></thead><tbody>

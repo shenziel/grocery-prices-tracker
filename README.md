@@ -1,19 +1,35 @@
 # Gastos — preços e novos gastos
 
-Three pages, served at http://localhost:8080:
+Three pages, served at http://localhost:8144:
 
 - **Procurar preços** (`/`) — cheapest merchant/price for a product.
-- **Novo gasto** (`/novo`) — add one line at a time to the `T_Gastos` table in sheet **Gastos**.
+- **Novo gasto** (`/novo`) — add one line at a time (saved to `NovosGastos.xlsx`, see below).
 - **Talão (foto)** (`/talao`) — photograph a receipt; all its lines are read (local OCR), reviewed and saved at once.
 
 ## The data file
-The app works on **`./GastosSuécia.xlsx`** in the project folder (copied from OneDrive on 2026-11-09).
-All reads and writes go to this file — the OneDrive original is no longer used.
+The app **reads** **`./data/GastosSuécia.xlsx`** (a copy of the OneDrive workbook) and **never modifies it**.
+
+New rows are saved to a separate file, **`./data/NovosGastos.xlsx`**:
+- Same column names, same order as the `T_Gastos` table.
+- Only the input columns are filled. The formula columns (**Mês, SEK Unit, EUR, EUR Unit**) are left empty.
+- Dates are real Excel dates and numbers are numbers.
+
+Workflow:
+1. Add rows in `/novo` or `/talao`. The bar at the top shows how many rows are waiting, with a **Descarregar** link.
+2. Copy the rows into the `T_Gastos` table of the OneDrive workbook. To let the table's calculated columns fill
+   the formula columns, paste only the input columns, or paste the whole block and then re-fill
+   the calculated columns. Pasting blanks over a calculated column can turn those cells into constants.
+3. Click **Já copiei — arquivar**. `NovosGastos.xlsx` is moved to `./data/backups/` and the list starts empty,
+   so nothing is copied twice.
+4. Copy the updated OneDrive workbook back to `./data/GastosSuécia.xlsx`. The app reloads it automatically.
+
+Until step 4, the pending rows still count for the next **# talão** and for the *Item Sueco* autofill.
+
 Configure in `.env`:
 ```
-EXCEL_DIR=.
+EXCEL_DIR=./data
 EXCEL_FILE=GastosSuécia.xlsx
-UI_PORT=8080
+UI_PORT=8144
 SEARCH_SOURCE=gastos      # or "comparativo"
 ```
 
@@ -26,26 +42,15 @@ docker compose up -d --build
 Fields: Data, Mês, Comerciante, # talão, Categoria, Item Sueco, Item, Quantidade,
 Unidade, SEK, SEK Unit, FX, EUR, EUR Unit.
 
-- **Mês, SEK Unit, EUR, EUR Unit are formulas** in the table, so they are shown
-  read-only (live preview) and written as the table's own formulas:
-  `EOMONTH(Data,-1)+1`, `SEK/Quantidade`, `J*L`, `EUR/Quantidade`.
-- Each cell copies the style (date / SEK / EUR number formats) of the row above.
-- The Categoria data validation, table range and autofilter are extended to the new row.
+- **Mês, SEK Unit, EUR, EUR Unit are formulas** in the table. They are shown read-only as a live preview
+  and are not written, so the OneDrive table calculates them.
 - Picking a known *Item Sueco* fills Item, Unidade and Categoria from its last use.
 - After saving, Data / Comerciante / # talão / Categoria / FX are kept, so you can
   enter the next item of the same receipt quickly.
-- A backup is written to `./backups/` before every change (last 30 kept).
+- **Don't keep `NovosGastos.xlsx` open in Excel while adding rows.** Excel locks it on Windows,
+  and it would overwrite new rows if saved.
 
-**How the file is written.** The workbook has a Power Pivot data model, pivot
-tables and rich data that `openpyxl` would destroy on save, so `app/writer.py`
-edits only the needed XML parts inside the .xlsx (sheet row, table range,
-validation range) and copies every other part byte-for-byte. It also sets
-*recalculate on open* and *refresh on open* for the pivot built on `T_Gastos`,
-so Excel updates formulas and that pivot the next time you open the file.
-The Power Pivot data model is not refreshed automatically: use *Data → Refresh All*.
-
-**Don't have the file open in Excel while adding rows** — Excel would overwrite
-the changes when you save.
+(`app/writer.py`, which edits the original workbook's XML in place, is kept, but the app no longer uses it.)
 
 ## Talão por foto (receipt photo → many rows)
 1. Open `/talao`, tap **Tirar foto** (phone camera) or pick / drag an image (PC; HEIC works too).
@@ -59,11 +64,11 @@ the changes when you save.
    Unknown items are marked **item novo**, fuzzy matches show what was read.
 4. Review the table (edit, untick, add, delete). The bar compares the line sum with the
    receipt total — a mismatch usually means a misread digit.
-5. **Gravar N linhas** writes all rows in **one** rewrite of the workbook: one backup, all or nothing.
+5. **Gravar N linhas** appends all rows to `NovosGastos.xlsx` in one save.
 
 Tips: flat receipt, good light, filling the frame. If OCR confidence is under 60 % retake the photo.
 The raw OCR text and unrecognised lines are under *Foto e texto lido*.
-Set `SAVE_RECEIPTS=1` in `.env` to keep each photo + OCR text in `./receipts/` (to tune the parser).
+Set `SAVE_RECEIPTS=1` in `.env` to keep each photo + OCR text in `./data/receipts/` (to tune the parser).
 
 ### Using it from the phone (WSL2)
 The page must be reachable from the phone on your home Wi-Fi. Either:
@@ -74,24 +79,24 @@ The page must be reachable from the phone on your home Wi-Fi. Either:
   ```
 - **or a port proxy** (PowerShell as admin; WSL IP from `hostname -I` inside WSL, it can change after reboot):
   ```
-  netsh interface portproxy add v4tov4 listenport=8080 listenaddress=0.0.0.0 connectport=8080 connectaddress=<WSL-IP>
-  New-NetFirewallRule -DisplayName "Gastos 8080" -Direction Inbound -LocalPort 8080 -Protocol TCP -Action Allow -Profile Private
+  netsh interface portproxy add v4tov4 listenport=8144 listenaddress=0.0.0.0 connectport=8144 connectaddress=<WSL-IP>
+  New-NetFirewallRule -DisplayName "Gastos 8144" -Direction Inbound -LocalPort 8144 -Protocol TCP -Action Allow -Profile Private
   ```
-Then open `http://<PC-LAN-IP>:8080/talao` on the phone. The camera button uses the phone's native
+Then open `http://<PC-LAN-IP>:8144/talao` on the phone. The camera button uses the phone's native
 camera through a file input, so plain HTTP is fine. **There is no login: keep it on your home network.**
 
 ## Tests
 ```bash
 docker compose build backend
 docker run --rm -v "$PWD/app:/srv/app:ro" -v "$PWD/tests:/srv/tests:ro" \
-  -v "$PWD/GastosSuécia.xlsx:/data/input/GastosSuécia.xlsx:ro" -w /srv grocery-prices-backend \
+  -v "$PWD/data/GastosSuécia.xlsx:/data/input/GastosSuécia.xlsx:ro" -w /srv grocery-prices-backend \
   sh -c "pip install -q pytest && python -m pytest -q -p no:cacheprovider tests"
 ```
 The writer tests work on a temporary copy of the workbook; the real file is never modified.
 
 ## Price search
 - Source (`SEARCH_SOURCE`):
-  - `gastos` (default): rows of `T_Gastos` with Categoria = *Supermercado*, using
+  - `gastos` (default): all rows of `T_Gastos` (every Categoria), using
     *SEK Unit* as price. New lines from the creation page appear immediately.
   - `comparativo`: the static U:AA block of *Comparativo Supermercado*
     (only updated when you paste into it manually).
@@ -112,5 +117,6 @@ docker compose run --rm extractor --format csv            # csv | md | both
 ## API
 `GET /api/lowest?product=…`, `GET /api/products`, `GET /api/health`,
 `GET /api/gastos/meta`, `GET /api/gastos/recent?limit=10`, `POST /api/gastos`,
-`POST /api/gastos/batch` (`{"linhas": [...]}`, 1–100 rows, atomic),
+`POST /api/gastos/batch` (`{"linhas": [...]}`, 1–100 rows),
+`GET /api/pendentes`, `GET /api/pendentes/download`, `POST /api/pendentes/arquivar`,
 `POST /api/receipt/scan` (multipart `file`; returns a draft, writes nothing).

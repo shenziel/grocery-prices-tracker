@@ -6,6 +6,7 @@
 <title>Novo Gasto</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/menu.js" defer></script>
+<script src="/pending.js" defer></script>
 <style>
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 16px; }
   .field { display: flex; flex-direction: column; gap: 4px; }
@@ -27,6 +28,7 @@
 <body>
 <main>
   <app-menu></app-menu>
+  <pending-bar></pending-bar>
   <h1>Novo gasto</h1>
   <p class="sub" id="status">A carregar…</p>
 
@@ -70,7 +72,7 @@
     </div>
   </form>
 
-  <h2>Últimas linhas no ficheiro</h2>
+  <h2>Linhas novas por copiar</h2>
   <div id="recent"></div>
 
   <datalist id="l-comerciantes"></datalist><datalist id="l-sueco"></datalist>
@@ -113,7 +115,8 @@ function fillFromSueco() {
 }
 
 async function loadRecent() {
-  const rows = await api("/api/gastos/recent?limit=8");
+  const rows = (await api("/api/pendentes?limit=8")).rows;
+  if (!rows.length) { $("#recent").innerHTML = `<p class="sub">Nenhuma ainda.</p>`; return; }
   $("#recent").innerHTML = `<div class="table-wrap"><table><thead><tr>
     <th>Data</th><th>Comerciante</th><th class="num"># talão</th><th>Categoria</th><th>Item Sueco</th><th>Item</th>
     <th class="num">Qtd.</th><th>Un.</th><th class="num">SEK</th><th class="num">SEK Unit</th><th class="num">EUR</th></tr></thead><tbody>
@@ -156,9 +159,10 @@ $("#f").addEventListener("submit", async e => {
   try {
     const r = await api("/api/gastos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     msg.className = "msg ok";
-    msg.textContent = `Linha ${r.row} adicionada: ${payload.item} — ${num(r.sek_unit)} SEK/${payload.unidade}`;
+    msg.textContent = `Linha ${r.row} de ${r.file} adicionada: ${payload.item} — ${num(r.sek_unit)} SEK/${payload.unidade}`;
     clearProduct();            // keep Data / Comerciante / talão / Categoria / FX for the next item on the same receipt
     await Promise.all([loadRecent(), loadMeta()]);
+    document.dispatchEvent(new Event("pendentes-changed"));
   } catch (err) {
     msg.className = "msg err"; msg.textContent = "Erro: " + err.message;
   } finally { btn.disabled = false; }

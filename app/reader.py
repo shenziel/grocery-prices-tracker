@@ -152,8 +152,8 @@ def load_gastos(path: str | Path) -> tuple[pd.DataFrame, list[str]]:
 
 
 def supermarket_view(gastos: pd.DataFrame) -> pd.DataFrame:
-    """Gastos rows of the supermarket category, in the search's column format."""
-    s = gastos[gastos["Categoria"] == SUPERMARKET_CATEGORY]
+    """All Gastos rows (every category), in the search's column format."""
+    s = gastos
     df = pd.DataFrame({
         "item": s["Item"], "comerciante": s["Comerciante"], "data": s["Data"],
         "talao": s["# talão"], "quantidade": s["Quantidade"], "unidade": s["Unidade"],

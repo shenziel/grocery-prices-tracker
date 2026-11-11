@@ -8,11 +8,12 @@ from datetime import date, datetime
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.reader import SEARCH_SOURCE, SheetStore, lowest, search
+from app import pending
 from app.receipt_parser import match_lines, parse
-from app.writer import append_row, append_rows
 
 EXCEL_PATH = os.getenv("EXCEL_PATH", "/data/input/GastosSuécia.xlsx")
 store = SheetStore(EXCEL_PATH)
@@ -45,6 +46,8 @@ def health():
         "source": SEARCH_SOURCE,
         "file": EXCEL_PATH,
         "file_modified": datetime.fromtimestamp(s.mtime).isoformat(timespec="seconds"),
+        "pending_file": pending.pending_path(EXCEL_PATH).name,
+        "pending_rows": len(_pending()),
     }
 
 
@@ -73,10 +76,24 @@ def _distinct(series: pd.Series) -> list[str]:
     return sorted(vals, key=str.casefold)
 
 
+def _pending() -> pd.DataFrame:
+    try:
+        return pending.read(EXCEL_PATH)
+    except Exception as e:  # unreadable pending file should not break the pages
+        raise HTTPException(500, f"Não foi possível ler {pending.pending_path(EXCEL_PATH).name}: {e}")
+
+
 @app.get("/api/gastos/meta")
 def gastos_meta():
-    """Everything the creation form needs: dropdown values, defaults, item memory."""
+    """Everything the creation form needs: dropdown values, defaults, item memory.
+
+    Pending rows (not yet copied into the original) count too: they give the
+    next # talão and teach new Item Sueco names.
+    """
     g = _snap().gastos
+    p = _pending()
+    if len(p):
+        g = pd.concat([g, p[[c for c in g.columns if c in p.columns]]], ignore_index=True)
     last = g.iloc[-1] if len(g) else None
     # Most recent row per Swedish item name -> autofill Item / Unidade / Categoria
     known = {}
@@ -130,7 +147,7 @@ def _round(x: float) -> float:
 
 
 def _to_row(g: NovoGasto, categorias: list[str]) -> tuple[dict, dict]:
-    """(values, computed) for writer.append_rows; raises ValueError on a bad category."""
+    """(values, computed): values go to the pending file, computed is shown to the user."""
     if categorias and g.categoria not in categorias:
         raise ValueError(f"Categoria inválida '{g.categoria}'. Opções: {', '.join(categorias)}")
     mes = g.data.replace(day=1)
@@ -150,12 +167,14 @@ def _to_row(g: NovoGasto, categorias: list[str]) -> tuple[dict, dict]:
 
 
 def _write(rows: list[tuple[dict, dict]]) -> list[int]:
+    """Append to the pending workbook (the original is never modified)."""
     try:
-        return append_rows(EXCEL_PATH, rows)
-    except (RuntimeError, ValueError) as e:
+        return pending.append(EXCEL_PATH, [values for values, _ in rows])
+    except ValueError as e:
         raise HTTPException(409, str(e))
     except PermissionError:
-        raise HTTPException(423, "O ficheiro está bloqueado (aberto no Excel?). Feche-o e tente novamente.")
+        name = pending.pending_path(EXCEL_PATH).name
+        raise HTTPException(423, f"{name} está bloqueado (aberto no Excel?). Feche-o e tente novamente.")
 
 
 @app.post("/api/gastos", status_code=201)
@@ -167,6 +186,7 @@ def add_gasto(g: NovoGasto):
     row = _write([(values, computed)])[0]
     return {
         "row": row,
+        "file": pending.pending_path(EXCEL_PATH).name,
         "mes": g.data.replace(day=1).isoformat(),
         "sek_unit": computed["SEK Unit"],
         "eur": computed["EUR"],
@@ -191,9 +211,41 @@ def add_gastos_batch(lote: LoteGastos):
     written = _write(rows)
     return {
         "rows": written,
+        "file": pending.pending_path(EXCEL_PATH).name,
         "count": len(written),
         "sek_total": round(sum(g.sek for g in lote.linhas), 2),
     }
+
+
+# ------------------------------------------------------------------ pending file
+@app.get("/api/pendentes")
+def pendentes(limit: int = Query(200, ge=1, le=1000)):
+    """Rows in the pending workbook, newest first."""
+    p = _pending()
+    return {
+        "file": pending.pending_path(EXCEL_PATH).name,
+        "count": len(p),
+        "rows": _records(p.tail(limit).iloc[::-1]) if len(p) else [],
+    }
+
+
+@app.get("/api/pendentes/download")
+def pendentes_download():
+    path = pending.pending_path(EXCEL_PATH)
+    if not path.exists():
+        raise HTTPException(404, "Não há linhas novas.")
+    return FileResponse(path, filename=path.name,
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.post("/api/pendentes/arquivar")
+def pendentes_arquivar():
+    """Call after the rows were copied into the OneDrive workbook: moves the file to backups/."""
+    try:
+        name = pending.archive(EXCEL_PATH)
+    except PermissionError:
+        raise HTTPException(423, "O ficheiro está bloqueado (aberto no Excel?). Feche-o e tente novamente.")
+    return {"archived": name}
 
 
 # ------------------------------------------------------------------ receipt photo

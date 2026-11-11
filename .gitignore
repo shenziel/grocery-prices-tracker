@@ -226,3 +226,5 @@ __pycache__/
 backups/
 *.xlsx
 receipts/
+# Workbook, backups and receipt photos (private data)
+data/
