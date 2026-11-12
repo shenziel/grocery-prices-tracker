@@ -6,3 +6,5 @@ backups
 *.xlsx
 receipts
 tests
+data
+.git

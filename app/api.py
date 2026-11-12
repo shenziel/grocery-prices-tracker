@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.reader import SEARCH_SOURCE, SheetStore, lowest, search
-from app import pending
+from app import pending, workbook
 from app.receipt_parser import match_lines, parse
 
 EXCEL_PATH = os.getenv("EXCEL_PATH", "/data/input/GastosSuécia.xlsx")
@@ -32,7 +32,7 @@ def _snap():
     try:
         return store.snapshot()
     except FileNotFoundError:
-        raise HTTPException(503, f"Excel file not found at {EXCEL_PATH}. Check the volume mount.")
+        raise HTTPException(503, f"Ficheiro {os.path.basename(EXCEL_PATH)} não encontrado. Carregue-o na página Ficheiro.")
 
 
 # ------------------------------------------------------------------ search
@@ -246,6 +246,38 @@ def pendentes_arquivar():
     except PermissionError:
         raise HTTPException(423, "O ficheiro está bloqueado (aberto no Excel?). Feche-o e tente novamente.")
     return {"archived": name}
+
+
+# ------------------------------------------------------------------ original workbook
+@app.get("/api/workbook")
+def workbook_info():
+    """Current workbook (works even when it is missing, so the upload page can load)."""
+    out = workbook.info(EXCEL_PATH)
+    if out["exists"]:
+        try:
+            out["rows"] = len(store.snapshot().gastos)
+        except Exception as e:
+            out["error"] = str(e)
+    try:
+        out["pending_rows"] = len(pending.read(EXCEL_PATH))
+    except Exception:
+        out["pending_rows"] = None
+    out["pending_file"] = pending.pending_path(EXCEL_PATH).name
+    return out
+
+
+@app.post("/api/workbook")
+async def workbook_upload(file: UploadFile = File(...)):
+    """Replace the workbook with an uploaded copy (validated first; the old one goes to backups/)."""
+    if not (file.filename or "").lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(422, "Escolha um ficheiro Excel (.xlsx).")
+    data = await file.read(workbook.MAX_SIZE + 1)
+    try:
+        return await run_in_threadpool(workbook.replace, EXCEL_PATH, data)
+    except workbook.InvalidWorkbook as e:
+        raise HTTPException(422, str(e))
+    except PermissionError:
+        raise HTTPException(423, "Não foi possível substituir o ficheiro (bloqueado ou sem permissões).")
 
 
 # ------------------------------------------------------------------ receipt photo

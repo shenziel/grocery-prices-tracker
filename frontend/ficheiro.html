@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ficheiro</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/menu.js" defer></script>
+<script src="/pending.js" defer></script>
+<style>
+  .card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin: 0 0 16px; background: var(--card); }
+  .card h2 { margin: 0 0 10px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: .95rem; }
+  dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .drop { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 16px; text-align: center;
+          border: 2px dashed var(--border); border-radius: 12px; cursor: pointer; }
+  .drop.drag { border-color: var(--accent); background: var(--accent-soft); }
+  .drop input { display: none; }
+  .drop .name { font-weight: 600; word-break: break-all; }
+  .hint { font-size: .85rem; color: var(--muted); }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .msg { font-size: .92rem; } .msg.ok { color: var(--accent); } .msg.err { color: #b91c1c; }
+  .warn { padding: 10px 14px; border-radius: 10px; background: #fef3c7; color: #92400e; font-size: .9rem; margin-bottom: 12px; }
+  @media (prefers-color-scheme: dark) { .warn { background: #3b2f0b; color: #fcd34d; } }
+  ol { margin: 0; padding-left: 20px; font-size: .9rem; color: var(--muted); }
+  ol li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <app-menu></app-menu>
+  <pending-bar></pending-bar>
+  <h1>Ficheiro Excel</h1>
+  <p class="sub">O ficheiro original é só lido pela aplicação. Carregue aqui a versão atualizada do OneDrive.</p>
+
+  <div class="card">
+    <h2>Ficheiro atual</h2>
+    <div id="current">A carregar…</div>
+  </div>
+
+  <div class="card">
+    <h2>Carregar nova versão</h2>
+    <div id="pendwarn" class="warn" hidden></div>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+      <span>📁 <b>Escolher ficheiro</b> ou arrastar para aqui</span>
+      <span class="name" id="chosen"></span>
+      <span class="hint">.xlsx com a tabela T_Gastos · máx. 20 MB</span>
+    </label>
+    <div class="actions">
+      <button type="button" id="upload" disabled>Carregar e substituir</button>
+      <span class="msg" id="msg" role="status"></span>
+    </div>
+    <p class="hint">O ficheiro é verificado antes de substituir o atual. A versão anterior fica guardada em <code>backups/</code>.</p>
+  </div>
+
+  <div class="card">
+    <h2>Como atualizar</h2>
+    <ol>
+      <li>Descarregue as linhas novas (barra acima) e cole-as na tabela T_Gastos do ficheiro no OneDrive.</li>
+      <li>Clique <b>Já copiei — arquivar</b>.</li>
+      <li>Descarregue o ficheiro do OneDrive e carregue-o aqui.</li>
+    </ol>
+  </div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.round(n / 1024) + " KB";
+let chosen = null, current = null;
+
+async function loadInfo() {
+  try {
+    const r = await fetch("/api/workbook");
+    current = await r.json();
+  } catch (e) {
+    $("#current").innerHTML = `<p class="msg err">Backend indisponível: ${esc(e.message)}</p>`; return;
+  }
+  const c = current;
+  $("#current").innerHTML = !c.exists
+    ? `<p class="msg err">Nenhum ficheiro carregado (${esc(c.name)}). Carregue-o abaixo para usar a aplicação.</p>`
+    : `<dl>
+        <dt>Nome</dt><dd>${esc(c.name)}</dd>
+        <dt>Linhas em T_Gastos</dt><dd>${c.rows ?? "—"}</dd>
+        <dt>Atualizado</dt><dd>${esc(c.modified.replace("T", " "))}</dd>
+        <dt>Tamanho</dt><dd>${kb(c.size)}</dd>
+      </dl>${c.error ? `<p class="msg err">Erro ao ler: ${esc(c.error)}</p>` : ""}`;
+  const w = $("#pendwarn");
+  w.hidden = !(c.pending_rows > 0);
+  w.innerHTML = `⚠ Ainda há <b>${c.pending_rows}</b> linha${c.pending_rows === 1 ? "" : "s"} em ${esc(c.pending_file)} por copiar.
+    Copie-as para o OneDrive e arquive-as antes de carregar, para não as perder de vista.`;
+}
+
+function choose(f) {
+  if (!f) return;
+  if (!/\.xls[xm]$/i.test(f.name)) { $("#msg").className = "msg err"; $("#msg").textContent = "Escolha um ficheiro .xlsx."; return; }
+  chosen = f;
+  $("#chosen").textContent = `${f.name} (${kb(f.size)})`;
+  $("#upload").disabled = false;
+  $("#msg").textContent = "";
+}
+
+$("#file").addEventListener("change", e => { choose(e.target.files[0]); e.target.value = ""; });
+const drop = $("#drop");
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("drag"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("drag"); }));
+drop.addEventListener("drop", e => choose(e.dataTransfer.files[0]));
+
+$("#upload").addEventListener("click", async () => {
+  if (!chosen) return;
+  const msg = $("#msg"), btn = $("#upload");
+  if (current?.exists && !confirm(`Substituir ${current.name} (${current.rows ?? "?"} linhas) por ${chosen.name}?\n` +
+                                  `A versão atual fica guardada em backups/.`)) return;
+  btn.disabled = true; msg.className = "msg"; msg.textContent = "A carregar e verificar…";
+  try {
+    const fd = new FormData(); fd.append("file", chosen);
+    const r = await fetch("/api/workbook", { method: "POST", body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    const diff = d.previous_rows != null ? ` (antes ${d.previous_rows}, ${d.rows - d.previous_rows >= 0 ? "+" : ""}${d.rows - d.previous_rows})` : "";
+    msg.className = "msg ok"; msg.textContent = `Ficheiro carregado: ${d.rows} linhas em T_Gastos${diff}.`;
+    chosen = null; $("#chosen").textContent = "";
+    await loadInfo();
+    document.dispatchEvent(new Event("pendentes-changed"));
+  } catch (e) {
+    msg.className = "msg err"; msg.textContent = "Erro: " + e.message; btn.disabled = false;
+  }
+});
+
+loadInfo();
+</script>
+</body>
+</html>

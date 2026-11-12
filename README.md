@@ -1,10 +1,11 @@
 # Gastos — preços e novos gastos
 
-Three pages, served at http://localhost:8144:
+Four pages, served at http://localhost:8144:
 
 - **Procurar preços** (`/`) — cheapest merchant/price for a product.
 - **Novo gasto** (`/novo`) — add one line at a time (saved to `NovosGastos.xlsx`, see below).
 - **Talão (foto)** (`/talao`) — photograph a receipt; all its lines are read (local OCR), reviewed and saved at once.
+- **Ficheiro** (`/ficheiro`) — see the current workbook and upload a new version from the browser.
 
 ## The data file
 The app **reads** **`./data/GastosSuécia.xlsx`** (a copy of the OneDrive workbook) and **never modifies it**.
@@ -21,7 +22,9 @@ Workflow:
    the calculated columns. Pasting blanks over a calculated column can turn those cells into constants.
 3. Click **Já copiei — arquivar**. `NovosGastos.xlsx` is moved to `./data/backups/` and the list starts empty,
    so nothing is copied twice.
-4. Copy the updated OneDrive workbook back to `./data/GastosSuécia.xlsx`. The app reloads it automatically.
+4. Upload the updated OneDrive workbook on the **Ficheiro** page (`/ficheiro`), or copy it to `./data/GastosSuécia.xlsx`.
+   An upload is checked first: it must be an .xlsx containing `T_Gastos` that the app can read.
+   The previous version is kept in `./data/backups/`. The app reloads the new file automatically.
 
 Until step 4, the pending rows still count for the next **# talão** and for the *Item Sueco* autofill.
 
@@ -85,6 +88,26 @@ The page must be reachable from the phone on your home Wi-Fi. Either:
 Then open `http://<PC-LAN-IP>:8144/talao` on the phone. The camera button uses the phone's native
 camera through a file input, so plain HTTP is fine. **There is no login: keep it on your home network.**
 
+## Publish to Docker Hub
+```bash
+docker login -u pedroluis95                 # once
+scripts/docker-push.sh                      # tag = short git commit, plus :latest
+scripts/docker-push.sh v1.0.0               # explicit tag, plus :latest
+scripts/docker-push.sh v1.0.0 --no-latest   # don't move :latest
+scripts/docker-push.sh --dry-run            # build and tag locally, push nothing
+PLATFORM=linux/amd64,linux/arm64 scripts/docker-push.sh v1.0.0   # multi-arch (e.g. Raspberry Pi)
+```
+It builds and pushes two images:
+- `pedroluis95/grocery-prices-backend` (FastAPI + Tesseract)
+- `pedroluis95/grocery-prices-frontend` (nginx + pages, from `frontend/Dockerfile`)
+
+With uncommitted changes the tag gets a `-dirty` suffix. `DOCKER_USER` overrides the account.
+
+The images contain only code. The workbook, `.env` and `data/` are excluded and must be mounted when running.
+New Docker Hub repositories are **public** by default; make them private on hub.docker.com if you prefer.
+The frontend's nginx proxies `/api/` to a service named `backend` on port 8000, so run both containers on the same network
+(for example with docker compose).
+
 ## Tests
 ```bash
 docker compose build backend
@@ -119,4 +142,5 @@ docker compose run --rm extractor --format csv            # csv | md | both
 `GET /api/gastos/meta`, `GET /api/gastos/recent?limit=10`, `POST /api/gastos`,
 `POST /api/gastos/batch` (`{"linhas": [...]}`, 1–100 rows),
 `GET /api/pendentes`, `GET /api/pendentes/download`, `POST /api/pendentes/arquivar`,
+`GET /api/workbook`, `POST /api/workbook` (multipart `file`; validated, previous version backed up),
 `POST /api/receipt/scan` (multipart `file`; returns a draft, writes nothing).

@@ -7,6 +7,7 @@ const PAGES = [
   { href: "/",      label: "Procurar preços", icon: "🔎" },
   { href: "/novo",  label: "Novo gasto",      icon: "✏️" },
   { href: "/talao", label: "Talão (foto)",    icon: "📷" },
+  { href: "/ficheiro", label: "Ficheiro",      icon: "📁" },
 ];
 
 class AppMenu extends HTMLElement {
