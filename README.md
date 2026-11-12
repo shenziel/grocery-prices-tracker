@@ -108,6 +108,20 @@ New Docker Hub repositories are **public** by default; make them private on hub.
 The frontend's nginx proxies `/api/` to a service named `backend` on port 8000, so run both containers on the same network
 (for example with docker compose).
 
+## Run from Docker Hub (any machine, no source code)
+Only `docker-compose.hub.yml` is needed, plus an optional `.env`:
+```bash
+mkdir -p data                                   # create it yourself so it's owned by your user
+cp /path/to/GastosSuécia.xlsx data/             # or upload it later on the Ficheiro page
+docker compose -f docker-compose.hub.yml up -d  # http://localhost:8144
+```
+- **Update:** `docker compose -f docker-compose.hub.yml pull && docker compose -f docker-compose.hub.yml up -d`
+- **Pin a version:** set `TAG=24d144c` (or `v1.0.0`) in `.env`. The default is `latest`.
+- **Other settings in `.env`:** `UI_PORT`, `EXCEL_DIR`, `EXCEL_FILE`, `SEARCH_SOURCE`, `SAVE_RECEIPTS`, `TZ`, and `UID`/`GID`
+  (when your `id -u` isn't 1000).
+- It runs as a separate compose project (`gastos-hub`), so in this repo it never replaces the dev containers.
+  Both use port 8144 by default, though, so change `UI_PORT` to run them side by side.
+
 ## Tests
 ```bash
 docker compose build backend

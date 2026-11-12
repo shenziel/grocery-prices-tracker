@@ -1,0 +1,46 @@
+# Run the app from the images published on Docker Hub (no build, no source needed).
+#
+#   mkdir -p data && cp /path/to/GastosSuécia.xlsx data/   # or upload it later on the Ficheiro page
+#   docker compose -f docker-compose.hub.yml up -d
+#   docker compose -f docker-compose.hub.yml pull && docker compose -f docker-compose.hub.yml up -d   # update
+#
+# Only this file and (optionally) a .env are needed on the target machine.
+# Settings from .env: TAG (image tag, default latest), DOCKER_USER, EXCEL_DIR, EXCEL_FILE,
+# UI_PORT, SEARCH_SOURCE, SAVE_RECEIPTS, TZ, UID/GID.
+name: gastos-hub   # separate project, so it never replaces the dev stack from docker-compose.yml
+
+services:
+  backend:
+    image: ${DOCKER_USER:-pedroluis95}/grocery-prices-backend:${TAG:-latest}
+    user: "${UID:-1000}:${GID:-1000}"   # must own the data folder (create it before the first start)
+    environment:
+      EXCEL_PATH: /data/input/${EXCEL_FILE:-GastosSuécia.xlsx}
+      TZ: ${TZ:-Europe/Stockholm}
+      SEARCH_SOURCE: ${SEARCH_SOURCE:-gastos}
+      SAVE_RECEIPTS: ${SAVE_RECEIPTS:-0}
+    volumes:
+      - ${EXCEL_DIR:-./data}:/data/input   # workbook, NovosGastos.xlsx, backups/, receipts/
+    restart: unless-stopped
+
+  frontend:
+    image: ${DOCKER_USER:-pedroluis95}/grocery-prices-frontend:${TAG:-latest}
+    ports:
+      - "${UI_PORT:-8144}:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # One-shot exporter: docker compose -f docker-compose.hub.yml run --rm extractor [--product leite] [--all]
+  extractor:
+    image: ${DOCKER_USER:-pedroluis95}/grocery-prices-backend:${TAG:-latest}
+    profiles: ["tools"]
+    user: "${UID:-1000}:${GID:-1000}"
+    entrypoint: ["python", "-m", "app.extract"]
+    environment:
+      EXCEL_PATH: /data/input/${EXCEL_FILE:-GastosSuécia.xlsx}
+      TZ: ${TZ:-Europe/Stockholm}
+      OUTPUT_DIR: /data/output
+      SEARCH_SOURCE: ${SEARCH_SOURCE:-gastos}
+    volumes:
+      - ${EXCEL_DIR:-./data}:/data/input:ro
+      - ./output:/data/output
